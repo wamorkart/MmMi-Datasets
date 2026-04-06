@@ -8,6 +8,9 @@ action() {
     # set PYTHONPATH
     export PYTHONPATH="${this_dir}/src:${PYTHONPATH}"
 
+    # Disable HDF5 file locking (needed on shared/network filesystems)
+    export HDF5_USE_FILE_LOCKING=FALSE
+
     export LAW_HOME="${this_dir}/.law"
     export LAW_CONFIG_FILE="${this_dir}/law.cfg"
 

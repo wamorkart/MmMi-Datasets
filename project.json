@@ -9,7 +9,7 @@
       "description": "Paper Analyst extracts full methodology spec from arXiv:2510.21686 to spec.md: proto-latent generation (Eq. 3), structural equations and mixing matrix A (Eq. 4-5), covariance block-determinant MI formula (Eq. 7-8), flow architecture details, MI estimator benchmark protocol (Table 1), and regression evaluation setup. Must include all equations needed to reimplement the framework.",
       "subagents": ["paper-analyst"],
       "is_checkpoint": true,
-      "checkpoint_approved": false,
+      "checkpoint_approved": true,
       "passes": true
     },
     {
@@ -19,7 +19,7 @@
       "subagents": ["coder", "tester"],
       "is_checkpoint": false,
       "checkpoint_approved": false,
-      "passes": false
+      "passes": true
     },
     {
       "id": "M-003",
