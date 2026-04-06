@@ -210,20 +210,25 @@ This follows from the data-processing inequality (equality holds for invertible 
 **Paper uses:** Continuous-time normalizing flows via flow matching, pretrained on CIFAR-10
 class-conditional distributions.
 
-**Our adaptation:** RealNVP (discrete-time normalizing flow) pretrained on:
+**Our adaptation:** Continuous-time normalizing flows via flow matching (same as paper),
+with an MLP velocity network adapted for 1D HEP vectors:
 - Modality 1 (tracker): JetNet gluon jets (dim = 90)
 - Modality 2 (calorimeter): CaloChallenge photon showers (dim = 368)
 
-RealNVP is a valid MI-preserving transform since it is a composition of bijective
-affine coupling layers.
+Flow matching produces an invertible ODE-based transform, preserving MI.
+Reference implementation: https://github.com/RKHashmani/MmMi-Datasets
 
 ### 4.3 Flow training details (our choices)
 
-- **Architecture:** RealNVP with 8 coupling layers, hidden_dim=128
-- **Library:** nflows
-- **Base distribution:** N(0, I_d)
-- **Training:** Adam optimizer, lr=1e-3, 50 epochs, batch_size=256
-- **Validation:** 10% held-out for NLL monitoring
+- **Architecture:** VelocityMLP with 6 residual blocks, hidden_dim=256,
+  sinusoidal time embedding, scale-shift conditioning (adapted from paper's UNet
+  for 1D data)
+- **Library:** flow-matching (Meta), torchdiffeq
+- **Path:** CondOTProbPath (conditional optimal transport)
+- **Loss:** MSE between predicted velocity v(x_t, t) and target velocity u_t = x_1 - x_0
+- **Training:** AdamW optimizer, lr=1e-3, cosine LR schedule, 100 epochs, batch_size=512
+- **Validation:** 10% held-out for loss monitoring
+- **Sampling:** ODESolver with midpoint method, step_size=0.01
 
 ---
 

@@ -15,6 +15,7 @@ dependencies:
     - law
     - luigi
     - jetnet
-    - nflows
     - torch
     - pymupdf
+    - flow-matching
+    - torchdiffeq

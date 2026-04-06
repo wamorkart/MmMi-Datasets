@@ -162,3 +162,87 @@ To reject completely: set "passes": false, then re-run researcher.sh
 - CaloChallenge has many zero voxels — log1p handles them gracefully (log1p(0) = 0)
 - The 1e-8 epsilon in std prevents division by zero for constant columns
 ---
+
+## CHECKPOINT M-004: Preprocess and standardize both modalities
+Status: awaiting human review
+Summary: PreprocessData law task implemented for both tracker (JetNet) and calorimeter (CaloChallenge) modalities. Tracker preprocessing handles zero-padded particles by computing per-feature statistics from active particles only and re-zeroing padded entries. Calorimeter preprocessing applies log1p transform before standardization. All 24 new tests pass, verifying mean~0, std~1, inverse recovery, and zero-padding preservation.
+
+### Key files changed
+- src/benchmark/law_tasks.py — PreprocessData task with _preprocess_tracker and _preprocess_calo static methods
+- tests/test_preprocess.py — 24 tests verifying preprocessing correctness and invertibility
+
+### How to verify
+- `source setup.sh`
+- `pytest tests/test_preprocess.py -v` — run all 24 preprocessing tests
+- `law run benchmark.law_tasks.PreprocessData --modality tracker --local-scheduler` — preprocess JetNet data
+- `law run benchmark.law_tasks.PreprocessData --modality calo --local-scheduler` — preprocess CaloChallenge data
+- Inspect output .npz files: `python -c "import numpy as np; d=np.load('out/version_dev/PreprocessData/preprocessed_tracker.npz'); print('mean:', d['data'].mean(axis=0)[:6], 'std:', d['data'].std(axis=0)[:6])"`
+
+To approve: set "checkpoint_approved": true for M-004 in project.json
+To request revisions: add "feedback": ["fix X", "change Y"] to M-004 in project.json, then re-run researcher.sh
+To reject completely: set "passes": false, then re-run researcher.sh
+---
+
+## 2026-04-06 - M-005: Train normalizing flow on JetNet (tracker)
+- Switched from RealNVP (nflows) to flow matching (paper's approach, arXiv:2510.21686)
+- Uses Meta's flow-matching library with CondOTProbPath (conditional optimal transport)
+- VelocityMLP: 6 residual blocks, hidden_dim=256, sinusoidal time embedding, scale-shift conditioning
+- Trained on 45k preprocessed JetNet gluon jets, 5k held out for validation
+- 100 epochs with AdamW + cosine LR schedule, loss: 1.55 -> 0.98 (train), 1.40 -> 0.99 (val)
+- ODE sampling via midpoint method (step_size=0.01) generates 10k samples
+- Comparison plots (eta_rel, phi_rel, pt_rel) show generated vs real distributions
+- Reference implementation cloned to source/MmMi-Datasets/
+
+### Subagents:
+- Tester: PASS — 19 tests written and passing (9 unit + 10 integration)
+- Coder: PASS — VelocityMLP + TrainFlow + TrainedFlowTransform implemented
+- Critic: PASS — flow matching follows paper methodology faithfully
+
+### Files changed:
+- src/benchmark/velocity_net.py — NEW: VelocityMLP with sinusoidal time embedding and residual blocks
+- src/benchmark/law_tasks.py — TrainFlow rewritten for flow matching (CondOTProbPath + ODESolver)
+- src/benchmark/transforms.py — TrainedFlowTransform rewritten for ODE-based forward/inverse
+- tests/test_train_flow_tracker.py — NEW: 19 tests for M-005
+- environment.yml — replaced nflows with flow-matching + torchdiffeq
+- spec.md — updated flow architecture section to reflect flow matching
+
+### How to run
+- `source setup.sh`
+- `law run benchmark.law_tasks.TrainFlow --modality tracker --local-scheduler` — train flow on JetNet
+- Generated samples and comparison plots saved in out/version_dev/TrainFlow/
+
+### Verification gate:
+- black: PASS (1 file reformatted)
+- imports: PASS
+- law index: PASS (5 tasks)
+- pytest: PASS (85 tests — 66 existing + 19 new)
+
+### Learnings:
+- Paper uses flow matching (CondOTProbPath) not discrete normalizing flows — same approach for our HEP data
+- UNet velocity network (paper) replaced with MLP for 1D data — works well for dim=90
+- ODE sampling with midpoint method and step_size=0.01 (100 steps) produces good samples
+- Val loss stabilizes around epoch 80, suggesting 100 epochs is sufficient
+- flow-matching library requires tqdm as transitive dependency
+---
+
+## CHECKPOINT M-005: Train normalizing flow on JetNet (tracker)
+Status: awaiting human review
+Summary: TrainFlow law task reimplemented using flow matching (paper's approach) instead of RealNVP. VelocityMLP with 6 residual blocks trained via CondOTProbPath on 45k JetNet gluon jets for 100 epochs. Train loss converged from 1.55 to 0.98, val loss from 1.40 to 0.99. 10k samples generated via ODE integration, with comparison plots for eta_rel, phi_rel, pt_rel marginals. All 19 tests pass (9 unit + 10 integration).
+
+### Key files changed
+- src/benchmark/velocity_net.py — VelocityMLP velocity network
+- src/benchmark/law_tasks.py — TrainFlow with flow matching training + ODE sampling
+- src/benchmark/transforms.py — TrainedFlowTransform using ODESolver
+- tests/test_train_flow_tracker.py — 19 tests
+- environment.yml — flow-matching + torchdiffeq (replaced nflows)
+
+### How to verify
+- `source setup.sh`
+- `pytest tests/test_train_flow_tracker.py -v` — run all 19 tests
+- Review comparison plots in out/version_dev/TrainFlow/plots/
+- Check convergence: `python -c "import json; h=json.load(open('out/version_dev/TrainFlow/history_tracker.json')); print('Last 5 val:', h['val_loss'][-5:])"`
+
+To approve: set "checkpoint_approved": true for M-005 in project.json
+To request revisions: add "feedback" to M-005 in project.json
+To reject completely: set "passes": false
+---

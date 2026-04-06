@@ -357,113 +357,280 @@ class PreprocessData(BaseTask):
 
 class TrainFlow(BaseTask):
     """
-    Train a normalizing flow on one HEP modality.
+    Train a continuous normalizing flow via flow matching on one HEP modality.
 
+    Uses the same approach as the original paper (arXiv:2510.21686):
+    conditional optimal transport flow matching with an MLP velocity network.
     The flow learns to map N(0,I) <-> data distribution, providing the
     invertible transform f such that x = f(z) preserves MI.
-
-    Uses nflows RealNVP architecture.
     """
 
     modality = luigi.Parameter(
         default="tracker",
         description="Which modality to train: 'tracker' (JetNet) or 'calo' (CaloChallenge)",
     )
-    n_flow_layers = luigi.IntParameter(default=8, description="Number of coupling layers")
-    hidden_dim = luigi.IntParameter(default=128, description="Hidden dimension in coupling nets")
-    n_epochs = luigi.IntParameter(default=50, description="Training epochs")
-    batch_size = luigi.IntParameter(default=256, description="Batch size")
+    hidden_dim = luigi.IntParameter(default=256, description="Hidden dim of velocity MLP")
+    n_blocks = luigi.IntParameter(default=6, description="Number of residual blocks")
+    n_epochs = luigi.IntParameter(default=100, description="Training epochs")
+    batch_size = luigi.IntParameter(default=512, description="Batch size")
     lr = luigi.FloatParameter(default=1e-3, description="Learning rate")
+    val_frac = luigi.FloatParameter(default=0.1, description="Validation fraction")
 
     def requires(self):
-        if self.modality == "tracker":
-            return DownloadJetNet()
-        else:
-            return DownloadCaloChallenge()
+        return PreprocessData(modality=self.modality)
 
     def output(self):
-        return self.local_target(f"flow_{self.modality}.pt")
+        return {
+            "model": self.local_target(f"flow_{self.modality}.pt"),
+            "history": self.local_target(f"history_{self.modality}.json"),
+        }
 
     def run(self):
         import torch
-        from nflows.distributions import StandardNormal
-        from nflows.flows import Flow
-        from nflows.transforms import CompositeTransform, ReversePermutation
-        from nflows.transforms.coupling import (
-            AffineCouplingTransform,
-        )
-        from nflows.nn.nets import ResidualNet
+        from flow_matching.path import CondOTProbPath
+        from flow_matching.solver.ode_solver import ODESolver
 
-        # Load data
-        data_file = self.input().path
-        raw = np.load(data_file)
-        if self.modality == "tracker":
-            data = raw["particles"].astype(np.float32)
-        else:
-            data = raw["showers"].astype(np.float32)
-            # Log-scale calorimeter energies (avoid log(0))
-            data = np.log1p(data)
+        from benchmark.velocity_net import VelocityMLP
 
-        # Standardize
-        mean = data.mean(axis=0)
-        std = data.std(axis=0) + 1e-8
-        data = (data - mean) / std
-
+        # Load preprocessed data
+        raw = np.load(self.input().path)
+        data = raw["data"].astype(np.float32)
         dim = data.shape[1]
+
+        # Train/val split
+        n_val = max(1, int(len(data) * self.val_frac))
+        rng = np.random.RandomState(42)
+        perm = rng.permutation(len(data))
+        val_data = data[perm[:n_val]]
+        train_data = data[perm[n_val:]]
+
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        print(
+            f"[{self.modality}] Training flow matching: dim={dim}, "
+            f"train={len(train_data)}, val={len(val_data)}, device={device}"
+        )
 
-        # Build RealNVP flow
-        transforms = []
-        for _ in range(self.n_flow_layers):
-            transforms.append(ReversePermutation(features=dim))
-            transforms.append(
-                AffineCouplingTransform(
-                    mask=torch.arange(dim) % 2,
-                    transform_net_create_fn=lambda in_f, out_f: ResidualNet(
-                        in_f, out_f, hidden_features=self.hidden_dim, num_blocks=2
-                    ),
-                )
-            )
-
-        flow = Flow(
-            transform=CompositeTransform(transforms),
-            distribution=StandardNormal([dim]),
+        # Build velocity network
+        model = VelocityMLP(
+            data_dim=dim,
+            hidden_dim=self.hidden_dim,
+            n_blocks=self.n_blocks,
+            dropout=0.1,
         ).to(device)
 
-        optimizer = torch.optim.Adam(flow.parameters(), lr=self.lr)
-        dataset = torch.tensor(data, dtype=torch.float32)
+        path = CondOTProbPath()
+        optimizer = torch.optim.AdamW(model.parameters(), lr=self.lr)
+        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=self.n_epochs)
+
+        train_tensor = torch.tensor(train_data, dtype=torch.float32)
+        val_tensor = torch.tensor(val_data, dtype=torch.float32)
+
+        history = {"train_loss": [], "val_loss": []}
 
         for epoch in range(self.n_epochs):
-            perm = torch.randperm(len(dataset))
+            # --- Train ---
+            model.train()
+            perm_idx = torch.randperm(len(train_tensor))
             epoch_loss = 0.0
             n_batches = 0
-            for i in range(0, len(dataset), self.batch_size):
-                batch = dataset[perm[i : i + self.batch_size]].to(device)
+            for i in range(0, len(train_tensor), self.batch_size):
+                batch = train_tensor[perm_idx[i : i + self.batch_size]].to(device)
+                x_1 = batch  # data
+                x_0 = torch.randn_like(x_1)  # noise
+                t = torch.rand(x_1.shape[0], device=device)
+
+                path_sample = path.sample(t=t, x_0=x_0, x_1=x_1)
+                x_t = path_sample.x_t
+                u_t = path_sample.dx_t
+
+                pred = model(x_t, t)
+                loss = torch.pow(pred - u_t, 2).mean()
+
                 optimizer.zero_grad()
-                loss = -flow.log_prob(batch).mean()
                 loss.backward()
                 optimizer.step()
                 epoch_loss += loss.item()
                 n_batches += 1
-            if (epoch + 1) % 10 == 0:
+
+            scheduler.step()
+            train_loss = epoch_loss / n_batches
+
+            # --- Validate ---
+            model.eval()
+            val_loss_sum = 0.0
+            val_batches = 0
+            with torch.no_grad():
+                for i in range(0, len(val_tensor), self.batch_size):
+                    batch = val_tensor[i : i + self.batch_size].to(device)
+                    x_1 = batch
+                    x_0 = torch.randn_like(x_1)
+                    t = torch.rand(x_1.shape[0], device=device)
+                    path_sample = path.sample(t=t, x_0=x_0, x_1=x_1)
+                    pred = model(path_sample.x_t, t)
+                    val_loss_sum += torch.pow(pred - path_sample.dx_t, 2).mean().item()
+                    val_batches += 1
+            val_loss = val_loss_sum / val_batches
+
+            history["train_loss"].append(train_loss)
+            history["val_loss"].append(val_loss)
+
+            if (epoch + 1) % 10 == 0 or epoch == 0:
                 print(
                     f"[{self.modality}] Epoch {epoch+1}/{self.n_epochs}, "
-                    f"loss={epoch_loss / n_batches:.4f}"
+                    f"train_loss={train_loss:.4f}, val_loss={val_loss:.4f}"
                 )
 
-        os.makedirs(os.path.dirname(self.output().path), exist_ok=True)
+        # --- Save model and history ---
+        out = self.output()
+        os.makedirs(os.path.dirname(out["model"].path), exist_ok=True)
+
         torch.save(
             {
-                "state_dict": flow.state_dict(),
+                "state_dict": model.state_dict(),
                 "dim": dim,
-                "mean": mean,
-                "std": std,
-                "n_flow_layers": self.n_flow_layers,
-                "hidden_dim": self.hidden_dim,
+                "hidden_dim": int(self.hidden_dim),
+                "n_blocks": int(self.n_blocks),
+                "modality": str(self.modality),
             },
-            self.output().path,
+            out["model"].path,
         )
+
+        with open(out["history"].path, "w") as f:
+            json.dump(history, f, indent=2)
+
+        # --- Generate samples and create comparison plots ---
+        self._generate_and_plot(model, raw, dim, device)
+
         print(f"Saved trained flow for {self.modality} (dim={dim})")
+
+    def _generate_and_plot(self, model, preprocess_data, dim, device):
+        """Generate samples from the trained flow and create marginal plots."""
+        import torch
+        from flow_matching.solver.ode_solver import ODESolver
+        from flow_matching.utils import ModelWrapper
+
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+
+        class VelocityWrapper(ModelWrapper):
+            def forward(self, x, t, **kwargs):
+                t_batch = torch.zeros(x.shape[0], device=x.device) + t
+                return self.model(x, t_batch)
+
+        model.eval()
+        wrapped = VelocityWrapper(model)
+        solver = ODESolver(velocity_model=wrapped)
+
+        # Generate 10k samples
+        n_gen = 10000
+        x_0 = torch.randn(n_gen, dim, device=device)
+        time_grid = torch.tensor([0.0, 1.0], device=device)
+
+        with torch.no_grad():
+            generated = solver.sample(
+                time_grid=time_grid,
+                x_init=x_0,
+                method="midpoint",
+                step_size=0.01,
+                return_intermediates=False,
+            )
+        gen_np = generated.cpu().numpy()
+
+        # Inverse-standardize generated samples for comparison
+        mean = preprocess_data["mean"]
+        std = preprocess_data["std"]
+        gen_orig = gen_np * std + mean
+
+        plot_dir = os.path.join(os.path.dirname(self.output()["model"].path), "plots")
+        os.makedirs(plot_dir, exist_ok=True)
+
+        if self.modality == "tracker":
+            original = preprocess_data["original"]
+            self._plot_tracker_marginals(original, gen_orig, plot_dir)
+        else:
+            original = preprocess_data["original"]
+            self._plot_calo_marginals(original, gen_orig, plot_dir)
+
+        # Save generated samples
+        np.savez(
+            os.path.join(
+                os.path.dirname(self.output()["model"].path), f"generated_{self.modality}.npz"
+            ),
+            generated=gen_np,
+            generated_original_scale=gen_orig,
+        )
+
+    @staticmethod
+    def _plot_tracker_marginals(real, gen, plot_dir):
+        """Compare eta_rel, phi_rel, pt_rel marginals for tracker."""
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+
+        real_3d = real.reshape(-1, 30, 3)
+        gen_3d = gen.reshape(-1, 30, 3)
+        mask_real = np.any(real_3d != 0, axis=-1)
+
+        feature_names = ["eta_rel", "phi_rel", "pt_rel"]
+        feature_labels = [
+            r"$\eta_{\mathrm{rel}}$",
+            r"$\phi_{\mathrm{rel}}$",
+            r"$p_{T,\mathrm{rel}}$",
+        ]
+
+        for idx, (name, label) in enumerate(zip(feature_names, feature_labels)):
+            real_vals = real_3d[:, :, idx][mask_real]
+            gen_vals = gen_3d[:, :, idx].ravel()
+            fig, ax = plt.subplots(figsize=(6, 4))
+            lo = np.percentile(real_vals, 1)
+            hi = np.percentile(real_vals, 99)
+            bins = np.linspace(lo, hi, 80)
+            ax.hist(real_vals, bins=bins, density=True, alpha=0.6, label="Real", color="steelblue")
+            ax.hist(gen_vals, bins=bins, density=True, alpha=0.6, label="Generated", color="coral")
+            ax.set_xlabel(label, fontsize=14)
+            ax.set_ylabel("Density", fontsize=12)
+            ax.set_title(f"Tracker: {label} (real vs generated)", fontsize=13)
+            ax.legend()
+            fig.tight_layout()
+            fig.savefig(os.path.join(plot_dir, f"compare_{name}.pdf"))
+            plt.close(fig)
+
+    @staticmethod
+    def _plot_calo_marginals(real, gen, plot_dir):
+        """Compare layer energy profiles for calorimeter."""
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+
+        layer_boundaries = [0, 8, 168, 358, 363, 368]
+        layer_names = ["L0 (PS)", "L1 (strips)", "L2 (middle)", "L3 (back)", "L12"]
+
+        real_layers = [
+            real[:, s:e].sum(axis=1) for s, e in zip(layer_boundaries[:-1], layer_boundaries[1:])
+        ]
+        gen_layers = [
+            gen[:, s:e].sum(axis=1) for s, e in zip(layer_boundaries[:-1], layer_boundaries[1:])
+        ]
+
+        fig, axes = plt.subplots(1, len(layer_names), figsize=(20, 4))
+        for i, (name, ax) in enumerate(zip(layer_names, axes)):
+            lo = np.percentile(real_layers[i], 1)
+            hi = np.percentile(real_layers[i], 99)
+            bins = np.linspace(lo, hi, 60)
+            ax.hist(
+                real_layers[i], bins=bins, density=True, alpha=0.6, label="Real", color="steelblue"
+            )
+            ax.hist(gen_layers[i], bins=bins, density=True, alpha=0.6, label="Gen", color="coral")
+            ax.set_title(name, fontsize=11)
+            ax.legend(fontsize=8)
+        fig.suptitle("Calorimeter: layer energy distributions", fontsize=13)
+        fig.tight_layout()
+        fig.savefig(os.path.join(plot_dir, "compare_layer_energies.pdf"))
+        plt.close(fig)
 
 
 # ---------------------------------------------------------------------------
@@ -505,41 +672,24 @@ class GenerateBenchmark(BaseTask, BenchmarkParams):
 
         if self.use_flows:
             import torch
-            from nflows.distributions import StandardNormal
-            from nflows.flows import Flow
-            from nflows.transforms import CompositeTransform, ReversePermutation
-            from nflows.transforms.coupling import AffineCouplingTransform
-            from nflows.nn.nets import ResidualNet
+            from benchmark.velocity_net import VelocityMLP
 
             def _load_flow(path):
-                ckpt = torch.load(path, map_location="cpu")
+                ckpt = torch.load(path, map_location="cpu", weights_only=True)
                 dim = ckpt["dim"]
-                transforms = []
-                for _ in range(ckpt["n_flow_layers"]):
-                    transforms.append(ReversePermutation(features=dim))
-                    transforms.append(
-                        AffineCouplingTransform(
-                            mask=torch.arange(dim) % 2,
-                            transform_net_create_fn=lambda in_f, out_f: ResidualNet(
-                                in_f,
-                                out_f,
-                                hidden_features=ckpt["hidden_dim"],
-                                num_blocks=2,
-                            ),
-                        )
-                    )
-                flow = Flow(
-                    transform=CompositeTransform(transforms),
-                    distribution=StandardNormal([dim]),
+                model = VelocityMLP(
+                    data_dim=dim,
+                    hidden_dim=ckpt["hidden_dim"],
+                    n_blocks=ckpt["n_blocks"],
                 )
-                flow.load_state_dict(ckpt["state_dict"])
-                flow.eval()
-                return flow, dim
+                model.load_state_dict(ckpt["state_dict"])
+                model.eval()
+                return model, dim
 
-            flow1, dim1 = _load_flow(self.input()["flow_tracker"].path)
-            flow2, dim2 = _load_flow(self.input()["flow_calo"].path)
-            transform1 = TrainedFlowTransform(flow1, dim1)
-            transform2 = TrainedFlowTransform(flow2, dim2)
+            model1, dim1 = _load_flow(self.input()["flow_tracker"]["model"].path)
+            model2, dim2 = _load_flow(self.input()["flow_calo"]["model"].path)
+            transform1 = TrainedFlowTransform(model1, dim1)
+            transform2 = TrainedFlowTransform(model2, dim2)
 
         ds = create_benchmark_dataset(
             n_samples=self.n_samples,
