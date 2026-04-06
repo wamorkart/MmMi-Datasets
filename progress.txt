@@ -96,3 +96,36 @@ To reject completely: set "passes": false, then re-run researcher.sh
 - JetNet.getData split="all" returns all data; default "train" returns 70%
 - wasserstein package (jetnet dep) needs g++ to build — installed gxx_linux-64 via conda
 ---
+
+## 2026-04-06 - M-003: Download and explore CaloChallenge data
+- DownloadCaloChallenge law task implemented and verified: fetches photon HDF5 from Zenodo
+- 121,000 photon showers downloaded, shape (121000, 368) with 15 discrete incident energies
+- Layer structure derived from CaloChallenge binning XML: layers [0, 1, 2, 3, 12] with sizes [8, 160, 190, 5, 5]
+- Two diagnostic plots generated: deposited vs incident energy, layer-wise energy profiles
+- Download robustness improved: atomic temp-file download with corruption detection
+
+### Subagents:
+- Tester: PASS — 16 tests written and passing (shape, energies, NaN/Inf, physics, plots)
+- Coder: PASS — task implementation with plotting and robust download
+- Critic: PASS after fixes — FlexCAST review (Modularity PASS, Validity PASS, Robustness PASS after fixing atomic download and corruption guard)
+
+### Files changed:
+- src/benchmark/law_tasks.py — DownloadCaloChallenge with plots and robust download
+- tests/test_download_calochallenge.py — 16 new tests for M-003
+
+### How to run
+- `source setup.sh`
+- `law run benchmark.law_tasks.DownloadCaloChallenge --local-scheduler` — download CaloChallenge photon showers with diagnostic plots
+
+### Verification gate:
+- black: PASS (2 files reformatted)
+- imports: PASS
+- law index: PASS (4 tasks)
+- pytest: PASS (42 tests — 26 existing + 16 new)
+
+### Learnings:
+- CaloChallenge Dataset 1 has 24 nominal layers but only 5 active ones (0, 1, 2, 3, 12) with non-zero voxels
+- Layer geometry from binning_dataset_1_photons.xml: sizes [8, 160, 190, 5, 5] = 368 total
+- Incident energies are in MeV (256 MeV to 4,194,304 MeV = 4 TeV), powers of 2
+- urllib.request.urlretrieve leaves partial files on failure — always download to temp file and rename atomically
+---

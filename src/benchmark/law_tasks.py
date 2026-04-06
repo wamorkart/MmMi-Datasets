@@ -133,18 +133,59 @@ class DownloadCaloChallenge(BaseTask):
     def output(self):
         return self.local_target("calochallenge_photons.npz")
 
+    # Layer structure from binning_dataset_1_photons.xml
+    # Active layers: 0 (PS), 1 (strips), 2 (middle), 3 (back), 12
+    LAYER_NAMES = [
+        "Layer 0 (PS)",
+        "Layer 1 (strips)",
+        "Layer 2 (middle)",
+        "Layer 3 (back)",
+        "Layer 12",
+    ]
+    LAYER_SIZES = [8, 160, 190, 5, 5]
+    LAYER_BOUNDARIES = [0, 8, 168, 358, 363, 368]
+
     def run(self):
         import h5py
         import urllib.request
+
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
 
         url = "https://zenodo.org/records/8099322/files/dataset_1_photons_1.hdf5"
         raw_dir = self.local_path("raw")
         os.makedirs(raw_dir, exist_ok=True)
         hdf5_path = os.path.join(raw_dir, "dataset_1_photons_1.hdf5")
 
-        if not os.path.exists(hdf5_path):
+        # Validate existing file or download fresh
+        need_download = True
+        if os.path.exists(hdf5_path):
+            try:
+                with h5py.File(hdf5_path, "r") as f:
+                    _ = f["showers"].shape
+                need_download = False
+            except Exception:
+                print("Existing HDF5 file is corrupt, re-downloading...")
+                os.remove(hdf5_path)
+
+        if need_download:
+            import tempfile
+
             print(f"Downloading CaloChallenge Dataset 1 from {url}...")
-            urllib.request.urlretrieve(url, hdf5_path)
+            tmp_fd, tmp_path = tempfile.mkstemp(dir=raw_dir, suffix=".hdf5.tmp")
+            os.close(tmp_fd)
+            try:
+                urllib.request.urlretrieve(url, tmp_path)
+                os.rename(tmp_path, hdf5_path)
+            except Exception as e:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+                raise RuntimeError(
+                    f"Failed to download CaloChallenge data from {url}. "
+                    f"You can download manually and place at {hdf5_path}. Error: {e}"
+                ) from e
 
         with h5py.File(hdf5_path, "r") as f:
             showers = f["showers"][:]  # (n_events, 368)
@@ -153,6 +194,48 @@ class DownloadCaloChallenge(BaseTask):
         os.makedirs(os.path.dirname(self.output().path), exist_ok=True)
         np.savez(self.output().path, showers=showers, energies=energies)
         print(f"Saved {len(showers)} photon showers, shape {showers.shape}")
+
+        # --- Plots ---
+        plot_dir = os.path.join(os.path.dirname(self.output().path), "plots")
+        os.makedirs(plot_dir, exist_ok=True)
+
+        e_inc = energies.ravel()
+
+        # 1) Total deposited energy vs incident energy
+        total_dep = showers.sum(axis=1)
+        fig, ax = plt.subplots(figsize=(7, 5))
+        ax.scatter(e_inc / 1e3, total_dep / 1e3, s=1, alpha=0.3, color="steelblue")
+        ax.set_xlabel("Incident energy [GeV]", fontsize=13)
+        ax.set_ylabel("Total deposited energy [GeV]", fontsize=13)
+        ax.set_title("CaloChallenge: deposited vs incident energy", fontsize=13)
+        ax.set_xscale("log")
+        ax.set_yscale("log")
+        fig.tight_layout()
+        fig.savefig(os.path.join(plot_dir, "deposited_vs_incident_energy.pdf"))
+        plt.close(fig)
+        print("  Plot saved: plots/deposited_vs_incident_energy.pdf")
+
+        # 2) Layer-wise energy profiles per incident energy
+        unique_energies = np.sort(np.unique(e_inc))
+        fig, ax = plt.subplots(figsize=(8, 5))
+        for ue in unique_energies[::3]:  # plot a subset to avoid clutter
+            mask = e_inc == ue
+            layer_energies = []
+            for start, end in zip(self.LAYER_BOUNDARIES[:-1], self.LAYER_BOUNDARIES[1:]):
+                layer_energies.append(showers[mask, start:end].sum(axis=1).mean())
+            label = f"{ue / 1e3:.1f} GeV" if ue < 1e6 else f"{ue / 1e6:.1f} TeV"
+            ax.plot(range(len(self.LAYER_NAMES)), layer_energies, "o-", label=label)
+
+        ax.set_xticks(range(len(self.LAYER_NAMES)))
+        ax.set_xticklabels(self.LAYER_NAMES, rotation=30, ha="right", fontsize=9)
+        ax.set_ylabel("Mean deposited energy [MeV]", fontsize=12)
+        ax.set_title("CaloChallenge: layer energy profiles", fontsize=13)
+        ax.set_yscale("log")
+        ax.legend(fontsize=8, ncol=2)
+        fig.tight_layout()
+        fig.savefig(os.path.join(plot_dir, "layer_energy_profiles.pdf"))
+        plt.close(fig)
+        print("  Plot saved: plots/layer_energy_profiles.pdf")
 
 
 # ---------------------------------------------------------------------------

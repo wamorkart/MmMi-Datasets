@@ -25,6 +25,16 @@ law run benchmark.law_tasks.DownloadJetNet --jet-type g --n-jets 50000 --local-s
 law run benchmark.law_tasks.DownloadJetNet --jet-type g --n-jets 10000 --local-scheduler
 ```
 
+### 2. Download CaloChallenge photon showers
+
+Download CaloChallenge Dataset 1 (photon showers, 368 voxels across 5 calorimeter layers)
+from Zenodo, and produce diagnostic plots: deposited vs incident energy and layer-wise
+energy profiles.
+
+```shell
+law run benchmark.law_tasks.DownloadCaloChallenge --local-scheduler
+```
+
 ## Tests
 
 ```shell
