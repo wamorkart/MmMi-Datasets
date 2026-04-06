@@ -35,6 +35,20 @@ energy profiles.
 law run benchmark.law_tasks.DownloadCaloChallenge --local-scheduler
 ```
 
+### 3. Preprocess and standardize both modalities
+
+Standardize JetNet features (zero-padded particles handled) and CaloChallenge voxels
+(log1p transform then standardize). Saves preprocessing parameters (mean, std) for
+inverse transforms.
+
+```shell
+# Preprocess tracker (JetNet)
+law run benchmark.law_tasks.PreprocessData --modality tracker --local-scheduler
+
+# Preprocess calorimeter (CaloChallenge)
+law run benchmark.law_tasks.PreprocessData --modality calo --local-scheduler
+```
+
 ## Tests
 
 ```shell

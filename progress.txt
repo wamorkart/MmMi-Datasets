@@ -129,3 +129,36 @@ To reject completely: set "passes": false, then re-run researcher.sh
 - Incident energies are in MeV (256 MeV to 4,194,304 MeV = 4 TeV), powers of 2
 - urllib.request.urlretrieve leaves partial files on failure — always download to temp file and rename atomically
 ---
+
+## 2026-04-06 - M-004: Preprocess and standardize both modalities
+- PreprocessData law task implemented for both modalities (tracker and calo)
+- Tracker: per-feature stats computed from non-zero particles only, zero-padded entries re-zeroed after standardization
+- Calorimeter: log1p transform then standardize with per-column stats
+- Preprocessing parameters (mean, std) saved in output for inverse transforms
+- Original data saved alongside preprocessed for round-trip verification
+
+### Subagents:
+- Tester: PASS — 24 tests written and passing (shape, NaN/Inf, mean~0, std~1, inverse recovery, log1p verification)
+- Coder: PASS — task implementation with masked tracker stats and log1p calo transform
+- Critic: PASS — FlexCAST review (Modularity PASS: static methods, clean modality param; Validity PASS: correct zero-padding handling; Robustness PASS: epsilon in std, original data saved)
+
+### Files changed:
+- src/benchmark/law_tasks.py — PreprocessData task with _preprocess_tracker and _preprocess_calo
+- tests/test_preprocess.py — 24 new tests for M-004
+
+### How to run
+- `source setup.sh`
+- `law run benchmark.law_tasks.PreprocessData --modality tracker --local-scheduler` — preprocess JetNet gluon jets
+- `law run benchmark.law_tasks.PreprocessData --modality calo --local-scheduler` — preprocess CaloChallenge photon showers
+
+### Verification gate:
+- black: PASS (1 file reformatted)
+- imports: PASS
+- law index: PASS (5 tasks)
+- pytest: PASS (66 tests — 42 existing + 24 new)
+
+### Learnings:
+- JetNet zero-padded particles need masked statistics: compute mean/std from non-zero entries, then re-zero padded entries after standardization
+- CaloChallenge has many zero voxels — log1p handles them gracefully (log1p(0) = 0)
+- The 1e-8 epsilon in std prevents division by zero for constant columns
+---

@@ -239,6 +239,118 @@ class DownloadCaloChallenge(BaseTask):
 
 
 # ---------------------------------------------------------------------------
+# Preprocessing task
+# ---------------------------------------------------------------------------
+
+
+class PreprocessData(BaseTask):
+    """
+    Preprocess and standardize one HEP modality.
+
+    - Tracker (JetNet): standardize to zero mean / unit variance,
+      with zero-padded particles kept at zero.
+    - Calorimeter (CaloChallenge): log1p transform then standardize.
+
+    Saves preprocessing parameters (mean, std) for inverse transforms.
+    """
+
+    modality = luigi.Parameter(
+        default="tracker",
+        description="Which modality to preprocess: 'tracker' (JetNet) or 'calo' (CaloChallenge)",
+    )
+
+    def requires(self):
+        if self.modality == "tracker":
+            return DownloadJetNet()
+        else:
+            return DownloadCaloChallenge()
+
+    def output(self):
+        return self.local_target(f"preprocessed_{self.modality}.npz")
+
+    def run(self):
+        raw = np.load(self.input().path)
+
+        if self.modality == "tracker":
+            original = raw["particles"].astype(np.float32)  # (N, 90)
+            data, mean, std, mask = self._preprocess_tracker(original)
+            os.makedirs(os.path.dirname(self.output().path), exist_ok=True)
+            np.savez(
+                self.output().path,
+                data=data,
+                mean=mean,
+                std=std,
+                mask=mask,
+                original=original,
+            )
+            print(f"Preprocessed tracker: {data.shape}, saved with mask")
+        else:
+            original = raw["showers"].astype(np.float32)  # (N, 368)
+            data, mean, std = self._preprocess_calo(original)
+            os.makedirs(os.path.dirname(self.output().path), exist_ok=True)
+            np.savez(
+                self.output().path,
+                data=data,
+                mean=mean,
+                std=std,
+                original=original,
+            )
+            print(f"Preprocessed calo: {data.shape}")
+
+    @staticmethod
+    def _preprocess_tracker(particles):
+        """
+        Standardize JetNet particles, handling zero-padded entries.
+
+        1. Identify non-zero particles (mask)
+        2. Compute per-feature mean/std from non-zero entries only
+        3. Standardize all entries
+        4. Re-zero the padded entries
+
+        Returns: (data, mean, std, mask)
+        """
+        n_jets = particles.shape[0]
+        reshaped = particles.reshape(n_jets, 30, 3)
+        mask = np.any(reshaped != 0, axis=-1)  # (N, 30)
+
+        # Per-feature statistics from active particles only
+        mean = np.zeros(90, dtype=np.float32)
+        std = np.ones(90, dtype=np.float32)
+
+        for feat_idx in range(3):
+            feat_vals = reshaped[:, :, feat_idx][mask]
+            m = feat_vals.mean()
+            s = feat_vals.std()
+            # Apply to all 30 slots for this feature
+            for p in range(30):
+                col = p * 3 + feat_idx
+                mean[col] = m
+                std[col] = s
+
+        # Standardize
+        data = (particles - mean) / std
+        # Re-zero padded entries
+        data_reshaped = data.reshape(n_jets, 30, 3)
+        data_reshaped[~mask] = 0.0
+        data = data_reshaped.reshape(n_jets, 90)
+
+        return data, mean, std, mask
+
+    @staticmethod
+    def _preprocess_calo(showers):
+        """
+        Log1p transform then standardize CaloChallenge showers.
+
+        Returns: (data, mean, std)
+        """
+        log_data = np.log1p(showers).astype(np.float32)
+        mean = log_data.mean(axis=0)
+        std = log_data.std(axis=0) + 1e-8  # avoid division by zero
+        data = (log_data - mean) / std
+        return data, mean, std
+
+
+# ---------------------------------------------------------------------------
 # Flow training task
 # ---------------------------------------------------------------------------
 

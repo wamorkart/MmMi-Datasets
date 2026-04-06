@@ -37,7 +37,7 @@
       "subagents": ["coder", "tester"],
       "is_checkpoint": true,
       "checkpoint_approved": false,
-      "passes": false
+      "passes": true
     },
     {
       "id": "M-005",
