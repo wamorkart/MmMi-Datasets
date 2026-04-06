@@ -37,3 +37,25 @@ Started: Mon Apr  6 11:44:36 PDT 2026
 - The wasserstein package (jetnet dependency) fails to build from source — need to
   handle this in environment setup
 ---
+
+## CHECKPOINT M-001: Paper specification extraction
+Status: awaiting human review
+Summary: Full methodology spec extracted from arXiv:2510.21686 and written to spec.md. All equations from the paper (Eq. 1–23) are captured, including the three-step pipeline (proto-latents → structured Gaussians → flow-transformed observables), the analytic MI formulae (both simplified and general Appendix B versions), the MI estimator benchmark protocol (Table 1), and the regression evaluation setup. HEP adaptation details (JetNet d=90, CaloChallenge d=368, MI sweep parameters) are specified.
+
+### Key files changed
+- spec.md — complete methodology specification with all equations and test targets
+- source/2510.21686.pdf — archived paper PDF
+- environment.yml — added pymupdf for PDF extraction
+- project.json — M-001 marked as passes: true
+
+### How to verify
+- `cat spec.md` — review the full specification
+- Compare spec.md equations against the paper PDF in source/2510.21686.pdf
+- Check that all equations referenced in project.json M-001 description are present:
+  proto-latent generation (Eq. 3), structural equations (Eq. 4-5), MI formula (Eq. 7-8),
+  flow details, estimator protocol (Table 1), regression setup
+
+To approve: set "checkpoint_approved": true for M-001 in project.json
+To request revisions: add "feedback": ["fix X", "change Y"] to M-001 in project.json, then re-run researcher.sh
+To reject completely: set "passes": false, then re-run researcher.sh
+---
