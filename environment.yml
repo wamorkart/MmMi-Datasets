@@ -6,6 +6,15 @@ dependencies:
   - python
   - black
   - pip
+  - numpy
+  - scipy
+  - matplotlib
+  - h5py
+  - pytest
   - pip:
     - law
     - luigi
+    - jetnet
+    - nflows
+    - torch
+    - pymupdf

@@ -1,0 +1,97 @@
+{
+  "paper": "arXiv:2510.21686",
+  "title": "HEP Multimodal Benchmark with Controllable Mutual Information",
+  "branchName": "benchmark/hep-multimodal-mi-2510-21686",
+  "milestones": [
+    {
+      "id": "M-001",
+      "title": "Paper specification extraction",
+      "description": "Paper Analyst extracts full methodology spec from arXiv:2510.21686 to spec.md: proto-latent generation (Eq. 3), structural equations and mixing matrix A (Eq. 4-5), covariance block-determinant MI formula (Eq. 7-8), flow architecture details, MI estimator benchmark protocol (Table 1), and regression evaluation setup. Must include all equations needed to reimplement the framework.",
+      "subagents": ["paper-analyst"],
+      "is_checkpoint": true,
+      "checkpoint_approved": false,
+      "passes": true
+    },
+    {
+      "id": "M-002",
+      "title": "Download and explore JetNet data",
+      "description": "Law task DownloadJetNet implemented and passing: fetches gluon jets via jetnet package, produces (N, 30, 3) arrays flattened to (N, 90). Tests verify: at least 50k jets downloaded, no NaN/Inf values, marginal distributions of eta_rel, phi_rel, pT_rel plotted and visually reasonable.",
+      "subagents": ["coder", "tester"],
+      "is_checkpoint": false,
+      "checkpoint_approved": false,
+      "passes": false
+    },
+    {
+      "id": "M-003",
+      "title": "Download and explore CaloChallenge data",
+      "description": "Law task DownloadCaloChallenge implemented and passing: fetches photon HDF5 from Zenodo (10.5281/zenodo.8099322), produces (N, 368) voxel arrays plus (N, 1) incident energies. Tests verify: correct shapes, 15 discrete energies from 256 MeV to 4 TeV present, total deposited energy vs incident energy correlation plotted, layer-wise energy profiles physically reasonable.",
+      "subagents": ["coder", "tester"],
+      "is_checkpoint": false,
+      "checkpoint_approved": false,
+      "passes": false
+    },
+    {
+      "id": "M-004",
+      "title": "Preprocess and standardize both modalities",
+      "description": "Law task PreprocessData implemented and passing: JetNet features standardized to zero mean / unit variance with zero-padded particles handled; CaloChallenge voxels log1p-transformed then standardized. Preprocessing parameters (mean, std) saved for inverse transforms. Tests verify: preprocessed features have mean within 0.01 of 0 and std within 0.01 of 1; inverse preprocessing recovers original data to float32 precision.",
+      "subagents": ["coder", "tester"],
+      "is_checkpoint": true,
+      "checkpoint_approved": false,
+      "passes": false
+    },
+    {
+      "id": "M-005",
+      "title": "Train normalizing flow on JetNet (tracker)",
+      "description": "Law task TrainFlow(modality='tracker') implemented and passing: RealNVP flow (nflows, 8 coupling layers, hidden_dim=128) trained on standardized JetNet data. Tests verify: held-out NLL converges and is stable in last 10 epochs; FPD and KPD (via jetnet.evaluation) on 10k generated vs 10k real jets are within 2x of published baselines; eta_rel, phi_rel, pT_rel marginal plots of generated jets qualitatively match real data.",
+      "subagents": ["coder", "tester"],
+      "is_checkpoint": true,
+      "checkpoint_approved": false,
+      "passes": false
+    },
+    {
+      "id": "M-006",
+      "title": "Train normalizing flow on CaloChallenge (calorimeter)",
+      "description": "Law task TrainFlow(modality='calo') implemented and passing: RealNVP flow trained on log1p-standardized CaloChallenge showers (dim=368). Tests verify: held-out NLL converges and is stable in last 10 epochs; layer energy profiles and total energy distribution of generated showers match real data (KS test p-value > 0.01 per layer); shower heatmaps (layer x radial bin) look physically reasonable.",
+      "subagents": ["coder", "tester"],
+      "is_checkpoint": true,
+      "checkpoint_approved": false,
+      "passes": false
+    },
+    {
+      "id": "M-007",
+      "title": "Validate flow invertibility and MI preservation",
+      "description": "Validation law task implemented and passing: round-trip test x -> f(x) -> f^-1(f(x)) for both flows achieves reconstruction RMSE < 0.01 on standardized data. Low-dimensional control test (dim_z1=dim_z2=5) confirms latent-space and observable-space MI estimates agree within 15%. This validates that I(X1; X2) = I(Z1; Z2) holds in practice.",
+      "subagents": ["coder", "tester", "statistician"],
+      "is_checkpoint": true,
+      "checkpoint_approved": false,
+      "passes": false
+    },
+    {
+      "id": "M-008",
+      "title": "Generate benchmark dataset suite (MI sweep)",
+      "description": "Law task GenerateBenchmark with use_flows=True executed across 10 rho_shared values {0.01, 0.05, 0.1, 0.2, 0.3, 0.5, 0.7, 0.9, 1.0, 1.5}. Each dataset: 10,000 samples with (x1, x2, theta, jet_type_label, energy_label). Tests verify: 10 .npz files saved with metadata JSON; analytic MI values monotonically increasing; MI range covers at least one order of magnitude; all datasets pass shape and NaN checks.",
+      "subagents": ["coder", "tester"],
+      "is_checkpoint": true,
+      "checkpoint_approved": false,
+      "passes": false
+    },
+    {
+      "id": "M-009",
+      "title": "MI estimator evaluation",
+      "description": "Law task EvaluateMIEstimators implemented and passing: runs MINE, InfoNCE, NWJ, SMILE, DV estimators on each of the 10 benchmark datasets to estimate I(X1; X2). Compares to analytic ground truth. Tests verify: at least one estimator achieves correlation > 0.95 and RMSE < 0.2 nats across the 10-point sweep. Produces results table and estimated-vs-true MI scatter plot.",
+      "subagents": ["coder", "tester", "statistician"],
+      "is_checkpoint": true,
+      "checkpoint_approved": false,
+      "passes": false
+    },
+    {
+      "id": "M-010",
+      "title": "Downstream regression evaluation",
+      "description": "Law task EvaluateRegression implemented and passing: trains shallow MLP regressors to predict theta from X1 alone, X2 alone, and (X1, X2) jointly across the MI sweep. 5-fold cross-validation, reports mean +/- std RMSE. Tests verify: RMSE monotonically non-increasing as I(theta; Xi) increases; joint regression outperforms single-modality at all MI levels. Produces RMSE-vs-MI plot.",
+      "subagents": ["coder", "tester", "statistician"],
+      "is_checkpoint": true,
+      "checkpoint_approved": false,
+      "passes": false
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+# Researcher Progress Log
+Started: Mon Apr  6 11:44:36 PDT 2026
+---
+
+## 2026-04-06 - M-001: Paper specification extraction
+- Extracted full methodology spec from arXiv:2510.21686 to spec.md
+- Covers: proto-latent generation (Eq. 1-2), structural equations with templates (Eq. 9, 11, 12),
+  covariance block-determinant MI formula (Eq. 3-5), closed-form MI (Eq. 6-7, 21-23),
+  flow MI preservation (Eq. 8), MI estimator benchmark protocol (Table 1),
+  regression evaluation setup (Fig. 4)
+- HEP adaptation details: JetNet (d=90) and CaloChallenge (d=368) modalities,
+  simple bimodal causal model, MI sweep parameters
+
+### Subagents:
+- Paper Analyst (Overwatcher acting as): PASS — all equations and protocols extracted
+
+### Files changed:
+- spec.md — full methodology specification
+- source/2510.21686.pdf — paper PDF archived
+- environment.yml — added pymupdf dependency
+
+### How to run
+- No law tasks in this milestone (specification only)
+
+### Verification gate:
+- black: PASS (5 files reformatted)
+- imports: PASS
+- law index: N/A (no new tasks)
+- pytest: N/A (no new tests)
+
+### Learnings:
+- Paper uses CIFAR-10 (d=3072) while we use JetNet (d=90) and CaloChallenge (d=368)
+- The general analytic MI formulae in Appendix B (Eq. 13-23) handle arbitrary N_θ, N_u, d
+  and are the ones to implement for our asymmetric-dimension case
+- Templates (T_ik) control spatial distribution of information within modalities;
+  for simplicity we use T_ik = 1_d (homogeneous)
+- The wasserstein package (jetnet dependency) fails to build from source — need to
+  handle this in environment setup
+---
