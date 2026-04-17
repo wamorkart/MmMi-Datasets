@@ -71,8 +71,8 @@
       "description": "Validation law task implemented and passing: round-trip test x -> f(x) -> f^-1(f(x)) for both flows achieves reconstruction RMSE < 0.01 (tracker on standardized data, calo on raw data). Low-dimensional control test (dim_z1=dim_z2=5) confirms latent-space and observable-space MI estimates agree within 15%. This validates that I(X1; X2) = I(Z1; Z2) holds in practice.",
       "subagents": ["coder", "tester", "statistician"],
       "is_checkpoint": true,
-      "checkpoint_approved": false,
-      "passes": false
+      "checkpoint_approved": true,
+      "passes": true
     },
     {
       "id": "M-008",

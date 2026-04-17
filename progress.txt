@@ -211,3 +211,62 @@ To approve: set "checkpoint_approved": true for M-007 in project.json
 To request revisions: add "feedback": ["fix X"] to M-007 in project.json
 To reject: set "passes": false
 ---
+
+## 2026-04-17 - M-008: Generate benchmark dataset suite (MI sweep)
+- GenerateBenchmarkSuite executed with trained flows across 10 rho_shared values
+- Each dataset: 10k samples pushed through trained flows (tracker dim=90, calo dim=368)
+- MI sweep: I(Z1;Z2) ranges from 0.0000 to 0.3263 nats (monotonically increasing)
+- All 10 .npz files + metadata JSONs saved
+- All 12 tests pass (3 unit + 9 integration)
+
+### MI sweep results:
+| rho    | I(Z1;Z2) | I(theta;Z1) | I(theta;Z2) |
+|--------|-----------|-------------|-------------|
+| 0.01   | 0.0000    | 0.0000      | 0.0000      |
+| 0.05   | 0.0000    | 0.0006      | 0.0006      |
+| 0.1    | 0.0000    | 0.0025      | 0.0025      |
+| 0.2    | 0.0007    | 0.0097      | 0.0097      |
+| 0.3    | 0.0034    | 0.0211      | 0.0211      |
+| 0.5    | 0.0204    | 0.0527      | 0.0527      |
+| 0.7    | 0.0572    | 0.0898      | 0.0898      |
+| 0.9    | 0.1117    | 0.1266      | 0.1266      |
+| 1.0    | 0.1438    | 0.1438      | 0.1438      |
+| 1.5    | 0.3263    | 0.2124      | 0.2124      |
+
+### Subagents:
+- Coder: N/A — GenerateBenchmarkSuite already implemented
+- Tester: PASS — 12/12 tests pass
+
+### How to run
+- `source setup.sh`
+- `law run benchmark.law_tasks.GenerateBenchmarkSuite --local-scheduler`
+- `python -m pytest tests/test_benchmark_suite.py -v`
+
+### Verification gate:
+- black: PASS
+- pytest: PASS (12 tests)
+
+### Learnings:
+- With dim_shared=2 and homogeneous template (1/sqrt(d)), MI values are lower than paper's CIFAR range
+- MI ratio max/min > 10x (order of magnitude requirement met)
+- I(theta;Z1) = I(theta;Z2) by construction since rho_shared1 = rho_shared2
+---
+
+## CHECKPOINT M-008: Generate benchmark dataset suite (MI sweep)
+Status: awaiting human review
+Summary: 10 benchmark datasets generated across rho_shared sweep {0.01..1.5}, each with 10k samples pushed through trained flows. Analytic MI monotonically increases from ~0 to 0.33 nats. All shapes, NaN/Inf checks, and metadata consistency tests pass (12/12).
+
+### Key artifacts
+- out/version_dev/GenerateBenchmarkSuite/suite_summary.json — MI sweep summary
+- out/version_dev/GenerateBenchmarkSuite/benchmark_rho_*.npz — 10 dataset files
+- out/version_dev/GenerateBenchmarkSuite/benchmark_rho_*_meta.json — per-dataset metadata
+
+### How to verify
+- `source setup.sh`
+- `python -m pytest tests/test_benchmark_suite.py -v` — all 12 tests
+- `cat out/version_dev/GenerateBenchmarkSuite/suite_summary.json` — review MI values
+
+To approve: set "checkpoint_approved": true for M-008 in project.json
+To request revisions: add "feedback": ["fix X"] to M-008 in project.json
+To reject: set "passes": false
+---
